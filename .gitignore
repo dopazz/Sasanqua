@@ -1,0 +1,12 @@
+#build output
+bin/
+obj/
+/Sasanqua.exe
+
+#the unit's update file: not ours to distribute
+/firmware/
+*.mef
+
+#saved settings, logs and screenshots
+/emu_data/
+/emu_out/
