@@ -62,3 +62,7 @@ Options, for example `Sasanqua.exe notice "usb=D:\Music"`:
 ## License
 
 [MIT](LICENSE), © 2026 dopaz. This covers the code in this repository, not the unit's software in `SwUpdate.mef`.
+
+## Credits
+
+[honda-sasanqua-re](https://github.com/dmitriyzov/honda-sasanqua-re) by dmitriyzov documents the software of the same head unit. Its notes helped with the emulation of the second processor and the debug serial port, among other things. Its text is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Well worth a look if you want to know how the unit works.
