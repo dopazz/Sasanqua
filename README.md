@@ -4,6 +4,12 @@ A Windows emulator for the Display Audio head unit of the 2015-16 Honda CR-V. It
 
 "Sasanqua" is the hardware's code name in Honda's update file. It is also a camellia, hence the icon.
 
+![The emulator showing the home screen, with the unit's buttons on the left and the car's controls below](docs/emulator.png)
+
+The debug serial port, here with the unit's own list of running programs:
+
+![The debug serial port window](docs/debug-port.png)
+
 This is an independent hobby project, not connected with or endorsed by Honda, Mitsubishi Electric or Apple.
 
 ## You need
