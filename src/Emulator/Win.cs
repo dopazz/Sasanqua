@@ -36,7 +36,7 @@ unsafe partial class Kernel {
         Hook("TranslateMessage", () => Ret(0));
         Hook("DispatchMessageW", () => {
             uint p = c.R[4], h = c.R32(p), k = c.R32(p + 24); if (!wins.TryGetValue(h, out var w)) { Ret(0); return; } bool wait = k != 0 && sent.ContainsKey(k);
-            if (c.R32(p + 4) == 0x113 && c.R32(p + 12) != 0) { CallGuest(new() { new[] { c.R32(p + 12), h, 0x113u, c.R32(p + 8), (uint)Now } }, Ret); return; }
+            if (c.R32(p + 4) == 0x113 && c.R32(p + 12) != 0) { CallGuest(new() { new[] { c.R32(p + 12), h, 0x113u, c.R32(p + 8), (uint)(long)Uptime } }, Ret); return; }
             CallGuest(new() { new[] { w.Proc, h, c.R32(p + 4), c.R32(p + 8), c.R32(p + 12) } }, r => { if (wait) sent[k] = (true, r); Ret(r); });
         });
         Hook("DestroyWindow", () => { var w = W(); if (w == null) { Fail(1400); return; } CallGuest(new() { new[] { w.Proc, w.Handle, 2u, 0u, 0u }, new[] { w.Proc, w.Handle, 0x82u, 0u, 0u } }, _ => { wins.Remove(w.Handle); timers.RemoveWhere(t => t.hwnd == w.Handle); Ret(1); }); });

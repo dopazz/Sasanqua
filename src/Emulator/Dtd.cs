@@ -12,7 +12,15 @@ unsafe static class Phys {
     static byte* Alloc(uint n) { byte* p = (byte*)NativeMemory.AlignedAlloc(n, 4096); NativeMemory.Clear(p, n); return p; }
     public static void Clear() { NativeMemory.Clear(Mem, Size); foreach (nint p in other.Values) NativeMemory.Clear((void*)p, 4096); }
     public static bool Has(uint a, uint n = 1) => a >= Base && a - Base <= Size - n;
-    public static nint Page(uint a) { a &= ~0xfffu; if (Has(a)) return (nint)(Mem + (a - Base)); if (!other.TryGetValue(a, out var p)) other[a] = p = (nint)Alloc(4096); return p; }
+    // The flash chip (8 MB from 0) and SYS.dll's battery-backed 64 KB: a mapping gets a copy of what they hold at that moment. Order of the chip's sections from the table in DRF.dll
+    // (df2e1020): 18 that the driver keeps to itself (boot loader, splash, boot records; unknown here, so ff), then these.
+    static readonly (int Kind, int Count)[] chip = { (1, 6), (2, 2), (1, 24), (0, 78) };
+    static byte[] Stored(uint a) {
+        if (a >> 16 == 0x17ff) return Store.Part("sram", 0); if (a >= 0x800000) return null; int s = (int)(a >> 16) - 18, one = 0;
+        foreach (var (kind, count) in chip) { if (s >= 0 && s < count) return Store.Part($"flash_{kind}_{s + (kind == 1 ? one : 0)}", 0xff); s -= count; if (kind == 1) one += count; } return null;
+    }
+    static nint Copied(uint a) { if (!other.TryGetValue(a, out var p)) other[a] = p = (nint)Alloc(4096); var to = new Span<byte>((void*)p, 4096); var m = Stored(a); if (m == null) to.Fill(0xff); else m.AsSpan((int)(a & 0xf000), 4096).CopyTo(to); return p; }
+    public static nint Page(uint a) { a &= ~0xfffu; if (Has(a)) return (nint)(Mem + (a - Base)); if (a < 0x800000 || a >> 16 == 0x17ff) return Copied(a); if (!other.TryGetValue(a, out var p)) other[a] = p = (nint)Alloc(4096); return p; }
     public static void MapTo(Proc p, uint va, uint pa, uint size) { for (uint o = 0; o < (pa & 0xfff) + size; o += 4096) p.Pt[(va >> 12) + (o >> 12)] = Page(pa + o); }
     public static uint R32(uint a) => Has(a, 4) ? *(uint*)(Mem + (a - Base)) : 0;
 }
@@ -109,9 +117,10 @@ unsafe class Dtd : Device {
 
     // ---- picture ----
     public void Shot(string name) { var px = Compose(out string info); Png(Path.Combine(K.Out, name), px, 800, 480); K.Log($"== picture {name}: planes{(info == "" ? " none" : info)}"); }
-    bool camera; public bool Camera { set { camera = value; dirty = true; } }      // the backup camera lies behind the unit's own graphics
+    int camera; bool lines = true;      // a camera's picture lies behind the unit's own graphics; the lines over the LaneWatch picture are the camera's own
+    public int Camera { set { camera = value; dirty = true; } } public bool LaneLines { set { lines = value; dirty = true; } }      // the picture source the second processor was told: 6 backup camera, 7 LaneWatch, anything else no camera
     byte[] Compose(out string info) {
-        const int W = 800, H = 480; var px = camera ? (byte[])(Backup.Picture ??= Backup.Draw()).Clone() : new byte[W * H * 3]; info = camera ? " [backup camera]" : ""; bool lowest = !camera;
+        const int W = 800, H = 480; var px = camera == 6 ? (byte[])(Backup.Picture ??= Backup.Draw()).Clone() : camera == 7 ? (byte[])LaneWatch.Picture(lines).Clone() : new byte[W * H * 3]; info = camera == 6 ? " [backup camera]" : camera == 7 ? " [LaneWatch]" : ""; bool lowest = camera is not (6 or 7);
         for (int pri = 7; pri >= 0; pri--) {
             uint nib = Reg[DPPR] >> 4 * pri & 15; if ((nib & 8) == 0) continue; int p = (int)(nib & 7); uint R(int r) => Reg[P(p, r)];
             uint mr = R(0), fmt = mr & 3, stride = R(1), w = R(3), h = R(4), addr = R(7 + (int)(Reg[DSSR] >> 16 + p & 1)), ddcr4 = Reg[P(p, 21)]; int dx = (short)R(5), dy = (short)R(6); uint sx = R(10), sy = R(11);

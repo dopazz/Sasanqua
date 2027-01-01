@@ -30,10 +30,9 @@ class SubCpu
         Array.Copy(sysSection, 0x200, Cpu.M, 0x14f00, sysSection.Length - 0x200);
         Array.Fill(Adc, 0x250);                     // battery and the rest: normal
         Antenna = true;
-        // Which unit this is: three voltages, set by resistors on the board and measured once at the start (cc9d6, cca8a, ccbfc). Channel 7 picks one of 11 models (table 222cc): 5 = AM/FM
-        // tuner built in, no HD Radio or other module; the program itself takes 5 for a unit that says 2. Channel 6 is the kind of board (1-4 behave alike), 8 only a number passed on to Windows CE.
-        // What the car's own unit has is not known. A voltage that fits no model leaves the program with a wrong table and the radio in a box that does not exist.
-        Adc[6] = 0x80; Adc[7] = Model * 0x40 + 0x10; Adc[8] = 0x10;
+        // Which unit this is: three voltages, set by resistors on the board and measured once at the start (cc9d6, cca8a, ccbfc). Channel 7 picks one of 11 models (table 222cc), channel 6 is
+        // the kind of board (1-4 behave alike), 8 a number passed on to Windows CE. The values are those of a 2015 CR-V EX-L, from its own answers: 7109 "40.50...H52" = board 4, model 2; 6130 = number 5. A voltage that fits no model leaves the program with a wrong table and the radio in a box that does not exist.
+        Adc[6] = 0x110; Adc[7] = Model * 0x40 + 0x10; Adc[8] = 0x150;
         PrepareSettings();
         LetGo();
         Cpu.PC = 0x2aff0;
@@ -60,7 +59,7 @@ class SubCpu
 
     // With the key off the program shuts most things down in about 5 s and then sleeps: volume, radio and so on stay in its memory, and
     // it goes on from there when the key is turned. Save: 64 KB of memory and registers, and the processor's state with a mark for the program.
-    const int Model = 5;
+    const int Model = 2;
     const int Ram = 0x3ff0000, Part = 0x10000;
     uint Mark() { uint h = 2166136261; for (int i = 0x15000; i < 0x180000; i += 4) h = (h ^ BitConverter.ToUInt32(Cpu.M, i)) * 16777619; return (h ^ Model * 0x1000193) | 1; }
     public void Save(byte[] memory, byte[] state)
@@ -93,7 +92,9 @@ class SubCpu
         [0x62] = (0xd, 0x100), [0x61] = (0xd, 0x248), [0x68] = (0xd, 0x2d8), [0x67] = (0xd, 0x348), [0x79] = (0xd, 0x3a0),
     };
     public bool Press(int code) { if (!buttons.TryGetValue(code, out var b)) return false; Adc[b.input] = b.level; return true; }
-    public void LetGo() { foreach (var (input, _) in buttons.Values) Adc[input] = 0x3ff; }
+    // EJECT (its own pin, low = pressed), power and HOME held together: after about 1 s the program sends F1, which opens the service menu.
+    public void PressServiceKeys() { Press(0x37); Press(0x12); Pins[0x10] = 0; }
+    public void LetGo() { Pins[0x10] = 1; foreach (var (input, _) in buttons.Values) Adc[input] = 0x3ff; }
 
     uint Read(uint ad, uint v)
     {

@@ -6,7 +6,7 @@ A Windows emulator for the Display Audio head unit of the 2015-16 Honda CR-V. It
 
 ![The emulator showing the home screen, with the unit's buttons on the left and the car's controls below](docs/emulator.png)
 
-The debug serial port, here with the unit's own list of running programs:
+The debug serial port, here with messages to and from the second processor:
 
 ![The debug serial port window](docs/debug-port.png)
 
@@ -34,8 +34,9 @@ firmware\SwUpdate.mef
 
 The home screen appears after about half a minute. The emulator creates two folders beside itself: `emu_data` (the unit's saved settings) and `emu_out` (logs and screenshots).
 
-- The column on the left has the unit's own buttons. Below the screen are the ignition, park/reverse, steering and the steering wheel buttons.
+- The column on the left has the unit's own buttons. Below the screen are the ignition, park/reverse, turn signal, steering, the steering wheel buttons and the LaneWatch button.
 - Right-click for the menu: plug in a folder or drive as a USB stick, take a screenshot (or press S), show the debug serial port. You can also drop a folder on the window.
+- The buttons `0xF1` to `0xF4` in the debug serial port window send the unit's service codes. `0xF1` opens the service menu.
 - USB sticks are read-only, unless you tick "Let the unit write to this stick".
 - Closing the window turns the ignition off, so the unit saves its settings first.
 
@@ -51,12 +52,13 @@ Options, for example `Sasanqua.exe notice "usb=D:\Music"`:
 | `usbrw=<folder>` | the same, and the unit may write to it |
 | `serial` | show the debug serial port |
 | `serial=<port>` | also let a terminal program on this PC read it, for example PuTTY (Raw, localhost) |
+| `wifi` | pretend that the unit has a Wi-Fi module; there is still no network |
 
 ## What works
 
-- **Works:** the menus and settings, volume, music from a USB stick (MP3, AAC, WMA), voice control through the PC's microphone, the backup camera's guide lines, saved settings.
+- **Works:** the menus and settings, volume, music from a USB stick (MP3, AAC, WMA), voice control through the PC's microphone, the backup camera's guide lines, the LaneWatch page, saved settings.
 - **Runs for real:** the unit's applications and the program of its second processor (V850).
-- **Made up:** the car, the radio stations (they have no sound), the camera picture and the shape of the guide lines.
+- **Made up:** the car, the radio stations (they have no sound), the camera pictures and the shape of the guide lines.
 - **Missing:** Bluetooth, Wi-Fi and a phone. The Apple CarPlay button is there, but there is no iPhone to connect to.
 
 ## Source

@@ -121,7 +121,7 @@ unsafe partial class Kernel {
         }
         if (name.Equals("coredll.dll", StringComparison.OrdinalIgnoreCase)) foreach (var (fn, idx) in hookIdx) if (m.Exp.TryGetValue(fn, out uint at) && at >= b) { c.W16(at, 0xfffd); c.W16(at + 2, (uint)idx); }
         if ((name.Equals("ole32.dll", StringComparison.OrdinalIgnoreCase) ? comNames : name.Equals("iphlpapi.dll", StringComparison.OrdinalIgnoreCase) ? netNames : null) is { } own) foreach (string fn in own) if (m.Exp.TryGetValue(fn, out uint at)) { c.W16(at, 0xfffd); c.W16(at + 2, (uint)hookIdx[fn]); }
-        PatchDecoder(name, b);
+        PatchDecoder(name, b); if (WifiReady != null) PretendWifi(name, m);
         if (U(104) != 0) for (uint im = b + U(104); c.R32(im + 12) != 0; im += 20) {
             string dn = AStr(b + c.R32(im + 12)); var dep = LoadMod(p, dn, fresh); if (dep == null) Log($"!! {name}: missing DLL {dn}");
             uint lt = b + (c.R32(im) != 0 ? c.R32(im) : c.R32(im + 16)), iat = b + c.R32(im + 16);
@@ -144,8 +144,15 @@ unsafe partial class Kernel {
         return $"{m.Name}@{a:x}";
     }
 
+    // Is a program from the stick complete? Headers and every section must lie inside the file.
+    static bool Whole(byte[] d) {
+        if (d.Length < 64 || d[0] != 'M' || d[1] != 'Z') return false; long pe = BitConverter.ToUInt32(d, 60); if (pe + 24 > d.Length || d[pe] != 'P' || d[pe + 1] != 'E') return false;
+        int n = BitConverter.ToUInt16(d, (int)pe + 6); long at = pe + 24 + BitConverter.ToUInt16(d, (int)pe + 20); if (at + 40L * n > d.Length) return false;
+        for (int i = 0; i < n; i++) { int q = (int)at + 40 * i; uint size = BitConverter.ToUInt32(d, q + 16); if (size != 0 && (long)BitConverter.ToUInt32(d, q + 20) + size > d.Length) return false; }
+        return true;
+    }
     public Proc CreateProcess(string exe, string cmd, bool suspended = false) {
-        byte[] own = null; if (OnUsb(exe)) { if (HostPath(exe) is not string f || !File.Exists(f)) return null; own = File.ReadAllBytes(f); if (own.Length < 64 || own[0] != 'M') return null; } else if (Fw.Rom(Path.GetFileName(exe.Replace('\\', '/'))) == null) return null;
+        byte[] own = null; if (OnUsb(exe)) { if (HostPath(exe) is not string f || !File.Exists(f)) return null; own = File.ReadAllBytes(f); if (!Whole(own)) { Log($"!! {exe}: not a program, or cut off"); return null; } } else if (Fw.Rom(Path.GetFileName(exe.Replace('\\', '/'))) == null) return null;
         var p = new Proc { Exe = Path.GetFileName(exe.Replace('\\', '/')), Cmd = cmd, Id = NextId, Dir = own != null ? "\\" + Path.GetDirectoryName(Norm(exe)) + "\\" : "\\Windows\\" }; NextId += 0x10000; p.Pt = (nint*)NativeMemory.AllocZeroed(1 << 20, 8); Procs.Add(p);
         p.Refs = 1000000; Switch(p); p.Pt[0x5] = kpage; p.Pt[0xD] = sysPage; p.Pt[0xE] = Page(); p.Pt[0xF] = Page();
         for (int i = 0; i < stubNames.Length; i++) { Cpu.W16(Stubs + 4u * (uint)i, 0xfffd); Cpu.W16(Stubs + 4u * (uint)i + 2, (uint)hookIdx[stubNames[i]]); }
@@ -219,10 +226,10 @@ unsafe partial class Kernel {
     // for the window: Pump runs once per scheduling round, Pace waits while every thread is idle and returns the new virtual time
     public Action Pump; public Func<double, double> Pace;
     public void RunAll(double maxMs, double maxWallSec) {
-        double end = Now + maxMs; var sw = System.Diagnostics.Stopwatch.StartNew(); long tick = 0; const int Q = 20000;
+        double end = Now + maxMs; BeginImage(); var sw = System.Diagnostics.Stopwatch.StartNew(); long tick = 0; const int Q = 20000;
         while (Threads.Count > 0 && Now < end && !Quit) {
             if ((++tick & 1023) == 0 && sw.Elapsed.TotalSeconds > maxWallSec) { Log("== wall time limit"); break; }
-            Device.Tick(this); Pump?.Invoke();
+            if (!Taking) { Device.Tick(this); Pump?.Invoke(); }
             Thr best = null; double soon = double.PositiveInfinity;
             foreach (var t in Threads.ToArray()) {
                 if (t.St == TState.Blocked) {
@@ -233,7 +240,7 @@ unsafe partial class Kernel {
                 }
                 if (t.St == TState.Ready && (best == null || t.Prio < best.Prio || t.Prio == best.Prio && t.LastRun < best.LastRun)) best = t;
             }
-            if (best == null) { Cur = null; double nx = Math.Min(soon, Device.NextEvent(this)); if (Pace != null) { IdleMs += Math.Max(0.01, Pace(nx) - Now); continue; } if (double.IsInfinity(nx)) { Log("== deadlock: every thread waits forever"); break; } IdleMs += Math.Max(0.01, nx - Now); continue; }
+            if (best == null) { Cur = null; double nx = Taking ? soon : Math.Min(soon, Device.NextEvent(this)); if (Pace != null && !Taking) { IdleMs += Math.Max(0.01, Pace(nx) - Now); continue; } if (double.IsInfinity(nx)) { Log("== deadlock: every thread waits forever"); break; } IdleMs += Math.Max(0.01, nx - Now); continue; }
             SetWatch(best.P);
             Cur = best; best.LastRun = tick; Switch(best.P); Cpu.Load(best.C); Cpu.W32(0xD800, best.Tls); Cpu.W32(0xD808, best.Id); Cpu.W32(0xD80C, best.P.Id); long s0 = Cpu.Steps;
             try { Cpu.Run(Q); Cpu.Save(best.C); }

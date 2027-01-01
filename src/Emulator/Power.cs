@@ -20,6 +20,7 @@ unsafe class Sys : Device {
                 if (read) k.Write(data, m); else k.Read(data, (uint)m.Length).CopyTo(m);
                 if (pr != 0) k.Cpu.W32(pr, read ? 12u : 0); k.Ret(1); return;
             }
+            case 0xf6000091 when ob != 0 && ol >= 1: Note(k, code, ib, il, ob, ol); k.Cpu.W8(ob, (byte)(k.Taking ? 1 : 0)); if (pr != 0) k.Cpu.W32(pr, 1); k.Ret(1); return;      // ssbmode.exe: take an image?
             case 0xf6000023: Finish(k, End.Off, "the unit switched itself off"); break;
             case 0xf6000021: case 0xf6000024: Finish(k, End.Restart, "the unit restarts itself"); break;
         }

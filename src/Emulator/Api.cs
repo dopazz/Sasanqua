@@ -136,8 +136,8 @@ unsafe partial class Kernel {
         Hook("WriteTimeLog", () => { Log("timelog: " + WStr(c.R[4])); Ret(0); });
         Hook("SignalStarted", () => { Log($"SignalStarted({c.R[4]})"); Ret(1); });
         // time
-        Hook("GetTickCount", () => Ret((uint)(long)Now));
-        Hook("QueryPerformanceCounter", () => { long v = (long)(Now * 1000); c.W32(c.R[4], (uint)v); c.W32(c.R[4] + 4, (uint)(v >> 32)); Ret(1); });
+        Hook("GetTickCount", () => Ret((uint)(long)Uptime));
+        Hook("QueryPerformanceCounter", () => { long v = (long)(Uptime * 1000); c.W32(c.R[4], (uint)v); c.W32(c.R[4] + 4, (uint)(v >> 32)); Ret(1); });
         Hook("QueryPerformanceFrequency", () => { c.W32(c.R[4], 1000000); c.W32(c.R[4] + 4, 0); Ret(1); });
         Hook("GetSystemTime", () => { SysTime(c.R[4], Clock); Ret(0); }); Hook("GetLocalTime", () => { SysTime(c.R[4], Convert1(Clock, true)); Ret(0); });
         Hook("SetSystemTime", () => SetClock(false)); Hook("SetLocalTime", () => SetClock(true)); Hook("SetDaylightTime", () => Ret(1));
@@ -168,7 +168,7 @@ unsafe partial class Kernel {
         Hook("VirtualProtect", () => { if (c.R[7] != 0) c.W32(c.R[7], 4); Ret(1); });
         Hook("VirtualQuery", () => { uint a = c.R[4] & ~0xfffu, p = c.R[5]; var m = Cur.P.Mods.FirstOrDefault(x => a >= x.Base && a < x.Base + x.Size); uint b = m?.Base ?? a; uint n = a; while (n - a < 0x1000000 && Cur.P.Pt[n >> 12] != 0) n += 0x1000; c.W32(p, a); c.W32(p + 4, b); c.W32(p + 8, 4); c.W32(p + 12, n - a); c.W32(p + 16, n > a ? 0x1000u : 0x10000u); c.W32(p + 20, n > a ? 4u : 1u); c.W32(p + 24, m != null ? 0x1000000u : 0x20000u); Ret(28); });
         Hook("IsBadReadPtr IsBadWritePtr IsBadCodePtr", () => { uint a = c.R[4], n = Math.Max(1, c.R[5]); bool bad = a == 0; for (ulong o = a & ~0xfffu; !bad && o < (ulong)a + n; o += 4096) bad = o >> 32 != 0 || Cur.P.Pt[(uint)o >> 12] == 0; Ret(bad ? 1u : 0); });
-        Hook("GlobalMemoryStatus", () => { uint p = c.R[4]; uint[] v = { 32, 40, 256 << 20, 150 << 20, 0, 0, 1024u << 20, 900u << 20 }; for (uint i = 0; i < 8; i++) c.W32(p + 4 * i, v[i]); });
+        Hook("GlobalMemoryStatus", () => { uint p = c.R[4]; uint[] v = { 32, 35, 295572 << 10, 191636 << 10,      /* a real unit, one minute after start */  0, 0, 1024u << 20, 900u << 20 }; for (uint i = 0; i < 8; i++) c.W32(p + 4 * i, v[i]); });
         // memory and string primitives (native speed)
         Hook("memcpy memmove", () => { uint d = c.R[4], s = c.R[5], n = c.R[6]; Move(d, s, n); Ret(d); }); Hook("memset", () => { Fill(c.R[4], (byte)c.R[5], c.R[6]); Ret(c.R[4]); });
         Hook("memcmp", () => { uint a = c.R[4], b = c.R[5], n = c.R[6]; int r = 0; while (n-- > 0 && r == 0) r = (int)c.R8(a++) - (int)c.R8(b++); Ret((uint)r); });
@@ -237,7 +237,7 @@ unsafe partial class Kernel {
         Hook("RegQueryInfoKeyW", () => { var n = Key(c.R[4]); if (n == null) { Ret(6); return; } void O(uint p, uint v) { if (p != 0) c.W32(p, v); } O(Arg(4), (uint)n.Sub.Count); O(Arg(5), n.Sub.Count == 0 ? 0 : (uint)n.Sub.Keys.Max(x => x.Length)); O(Arg(6), 0); O(Arg(7), (uint)n.Val.Count); O(Arg(8), n.Val.Count == 0 ? 0 : (uint)n.Val.Keys.Max(x => x.Length)); O(Arg(9), n.Val.Count == 0 ? 0 : (uint)n.Val.Values.Max(x => x.data.Length)); O(Arg(10), 0); Ret(0); });
         Hook("RegEnumKeyExW", () => { var n = Key(c.R[4]); if (n == null) { Ret(6); return; } var x = n.Sub.Keys.Skip((int)c.R[5]).FirstOrDefault(); if (x == null) { Ret(259); return; } if (c.R32(c.R[7]) <= x.Length) { Ret(234); return; } PutW(c.R[6], x); c.W32(c.R[7], (uint)x.Length); Ret(0); });
         Hook("GetFileSize", () => { if (Obj<KObj>(c.R[4]) is FileObj f) { if (c.R[5] != 0) c.W32(c.R[5], 0); Err(0); Ret((uint)f.S.Length); } else Fail(6, 0xffffffff); });
-        Hook("SetEndOfFile", () => { if (Obj<KObj>(c.R[4]) is FileObj f && f.S.CanWrite) f.S.SetLength(f.S.Position); Ret(1); }); Hook("FlushFileBuffers", () => Ret(1));
+        Hook("SetEndOfFile", () => { if (Obj<KObj>(c.R[4]) is FileObj f && f.S.CanWrite) f.S.SetLength(f.S.Position); Ret(1); }); Hook("FlushFileBuffers", () => { if (Obj<KObj>(c.R[4]) is FileObj f && f.S.CanWrite && (f.Usb == null || f.Usb == usbRoot)) f.S.Flush(); Ret(1); });
         Hook("GetFileTime", () => { for (int i = 5; i < 8; i++) if (c.R[i] != 0) FileTime(c.R[i], new DateTime(2016, 6, 1, 0, 0, 0, DateTimeKind.Utc)); Ret(1); }); Hook("SetFileTime SetFileAttributesW", () => Ret(1));
         Hook("GetFileInformationByHandle", () => { if (Obj<KObj>(c.R[4]) is FileObj f) { uint p = c.R[5]; Fill(p, 0, 56); c.W32(p, 0x20); c.W32(p + 32, (uint)f.S.Length + 0); c.W32(p + 36, (uint)f.S.Length); Ret(1); } else Fail(6); });
         Hook("GetFileAttributesW", () => { string g = WStr(c.R[4]), h = HostPath(g); if (h == null && InRom(g) == null) { if (notFound.Add(g)) Log($"file not found {g} (attributes)"); Fail(2, 0xffffffff); } else Ret(Directory.Exists(h) ? 0x10u : 0x20u); });
@@ -292,11 +292,11 @@ unsafe partial class Kernel {
         Hook("RaiseException", () => throw new Exception($"RaiseException {c.R[4]:x}")); Hook("__CxxThrowException", () => throw new Exception("C++ exception thrown")); Hook("__report_gsfailure", () => throw new Exception("stack cookie check failed"));
         Hook("__security_gen_cookie2", () => Ret(0x5a3c91e7)); Hook("SystemMemoryLow", () => Ret(0));
         // misc used by ssbmode/servicesStart
-        Hook("KernelIoControl", () => { Log($"KernelIoControl {c.R[4]:x}"); Fail(50); }); Hook("ActivateDevice", () => { Log($"ActivateDevice {WStr(c.R[4])}"); Ret(1); }); Hook("ActivateDeviceEx", () => { Log($"ActivateDeviceEx {WStr(c.R[4])}"); Ret(1); });
-        Hook("GetSystemPowerState SetSystemPowerState", () => { Log("power state call"); Ret(0); });
+        AddInfo(); Hook("ActivateDevice", () => { Log($"ActivateDevice {WStr(c.R[4])}"); Ret(1); }); Hook("ActivateDeviceEx", () => { Log($"ActivateDeviceEx {WStr(c.R[4])}"); Ret(1); });
+        AddSnapshot();
     }
     readonly Dictionary<Thr, uint> seeds = new(); readonly Dictionary<Proc, uint> tlsHi = new(); public Func<string, bool> NoStart; public Action<string> OnProcess;
-    void PutMsg(uint p, Msg m) { Fill(p, 0, 28); Cpu.W32(p, m.hwnd); Cpu.W32(p + 24, m.token); Cpu.W32(p + 4, m.msg); Cpu.W32(p + 8, m.wp); Cpu.W32(p + 12, m.lp); Cpu.W32(p + 16, (uint)(long)Now); }
+    void PutMsg(uint p, Msg m) { Fill(p, 0, 28); Cpu.W32(p, m.hwnd); Cpu.W32(p + 24, m.token); Cpu.W32(p + 4, m.msg); Cpu.W32(p + 8, m.wp); Cpu.W32(p + 12, m.lp); Cpu.W32(p + 16, (uint)(long)Uptime); }
     void Pulse(Evt e) { var me = Cur; var cx = new Ctx(); Cpu.Save(cx); foreach (var t in Threads) if (t.St == TState.Blocked && t.Wake != null) { Cur = t; Switch(t.P); Cpu.Load(t.C); if (t.Wake()) { t.St = TState.Ready; t.Wake = null; t.Deadline = double.PositiveInfinity; } Cpu.Save(t.C); if (!e.Set) break; } Cur = me; Switch(me.P); Cpu.Load(cx); e.Set = false; }
     Reg.Node Key(uint h) => h switch { 0x80000001 => Reg.CU, 0x80000000 or 0x80000002 or 0x80000003 => Reg.LM, _ => Obj<RegKey>(h)?.N };
     uint Realloc(uint a, uint n, bool zero) { if (a == 0) return HAlloc(Cur.P, n, zero); uint o = Cpu.R32(a - 12); if (n <= Cpu.R32(a - 8)) { Cpu.W32(a - 12, n); return a; } uint b = HAlloc(Cur.P, n, zero); Move(b, a, o); HFree(Cur.P, a); return b; }

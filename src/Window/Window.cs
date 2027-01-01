@@ -1,6 +1,6 @@
 // The emulator in a window. The mouse is the finger; the column on the left holds the unit's own buttons, the strip below the car's switches and steering wheel.
 // Built as Sasanqua.exe. The unit's software is <folder>\firmware\SwUpdate.mef; without a folder, the one this program lies in.
-// usage: Sasanqua [folder] [notice] [blank] [factory] [usb=<folder>|usbrw=<folder>] [serial[=<port>]]      notice = stop at the safety notice instead of pressing OK; blank = forget all saved settings; factory = show the factory self-check, on an empty unit that saves nothing; usb = that folder is a USB stick from the start (otherwise the one that was in last time), usbrw = the same, and the unit may write to it;
+// usage: Sasanqua [folder] [notice] [blank] [factory] [usb=<folder>|usbrw=<folder>] [serial[=<port>]] [wifi]      wifi = pretend that the Wi-Fi driver is there (no real network); notice = stop at the safety notice instead of pressing OK; blank = forget all saved settings; factory = show the factory self-check, on an empty unit that saves nothing; usb = that folder is a USB stick from the start (otherwise the one that was in last time), usbrw = the same, and the unit may write to it;
 // serial = show the unit's debug serial port in a second window, with a number: also let a terminal program connect to that port on this PC
 // The unit's own memory is kept in emu_data\unit.zip. Closing the window turns the ignition off: the unit saves its settings and switches itself off first.
 // Right-click, or drop a folder on the window, to plug a folder or drive in as a USB stick. The unit can only read it, unless "Let the unit write to this stick" is ticked (folders only, not whole drives).
@@ -18,10 +18,12 @@ using System.Windows.Forms;
 
 static class WindowProgram {
     public static readonly Icon Icon = new(typeof(WindowProgram).Assembly.GetManifestResourceStream("icon"));      // drawn by make_icon.py
+    public static bool Wifi;
     [STAThread]
     static void Main(string[] a) {
+        Wifi = a.Contains("wifi");
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); Application.EnableVisualStyles();
-        string root = a.FirstOrDefault(x => x is not ("notice" or "blank" or "factory" or "serial") && !x.StartsWith("usb=") && !x.StartsWith("usbrw=") && !x.StartsWith("serial=")) ?? Path.GetDirectoryName(Environment.ProcessPath);
+        string root = a.FirstOrDefault(x => x is not ("notice" or "blank" or "factory" or "serial" or "wifi") && !x.StartsWith("usb=") && !x.StartsWith("usbrw=") && !x.StartsWith("serial=")) ?? Path.GetDirectoryName(Environment.ProcessPath);
         string mef = Path.Combine(root, "firmware", Firmware.FileName); Firmware fw; if (!File.Exists(mef)) { MessageBox.Show($"The unit's software is missing. Put the update file here:\n\n{mef}", "Sasanqua"); return; }
         try { fw = new Firmware(mef); } catch (Exception x) when (x is IOException or UnauthorizedAccessException or InvalidDataException) { MessageBox.Show($"The update file cannot be used: {x.Message}.\n\n{mef}", "Sasanqua"); return; }
         string unit = Path.Combine(root, "emu_data", "unit.zip"); bool factory = a.Contains("factory"), blank = a.Contains("blank") && !factory, saves;
@@ -59,13 +61,15 @@ sealed class Screen800 : Form {
 
     // ---- the car's switches ----
     const int Row = 56, Strip = 108; const double Patience = 30000;      // Row: height of the row of switches below the screen; Strip: that and the row of steering wheel buttons; Patience: unit time after which the battery is taken away from a unit that does not switch itself off
-    volatile bool ignition = true, reverse, closing, off, done; long closeBy; readonly bool saves; int hover = -1;      // off: the unit has no power
-    static readonly (int x, int w, int label, string name, string a, string b)[] Switches = { (Side, 210, 84, "IGNITION", "ON", "OFF"), (Side + 230, 280, 118, "TRANSMISSION", "PARK", "REVERSE"), (Side + 530, 254, 84, "STEERING", "", "") };      // label: width of the name
+    volatile bool ignition = true, reverse, closing, off, done; long closeBy; readonly bool saves; int hover = -1; volatile int signal;      // off: the unit has no power; signal: -1 left, 1 right
+    static readonly (int x, int w, int label, string name, string a, string b)[] Switches = { (Side, 178, 84, "IGNITION", "ON", "OFF"), (Side + 190, 180, 52, "GEAR", "PARK", "REVERSE"), (Side + 382, 184, 66, "SIGNAL", "LEFT", "RIGHT"), (Side + 578, 212, 84, "STEERING", "", "") };      // label: width of the name
     // steering wheel: drag the knob; it stays where it is left, near the middle it snaps to straight ahead
-    const int Wheel = 2, FullLock = 5000; volatile int steer; bool steering;      // tenths of a degree, as the car reports it
+    const int Turn = 2, Wheel = 3, FullLock = 5000; volatile int steer; bool steering;      // tenths of a degree, as the car reports it
     void Steer(MouseEventArgs e) { var r = Whole(); var b = Switches[Wheel]; float s = r.Height / 480, x = (e.X - r.X) / s, w = b.w - b.label - 20, v = Math.Clamp(((x - b.x - b.label - 10) / w - 0.5f) * 2, -1, 1); steer = Math.Abs(v) < 0.06f ? 0 : (int)(v * FullLock); touched.Set(); Invalidate(); }
     int SwitchAt(MouseEventArgs e) { var r = Whole(); float s = r.Height / 480, x = (e.X - r.X) / s, y = (e.Y - r.Y) / s; return y < 484 || y >= 480 + Row ? -1 : Array.FindIndex(Switches, b => x >= b.x && x < b.x + b.w); }
     void Flip(int i) { if (closing || i == Wheel) return; if (i == 0) ignition = !ignition; else reverse = !reverse; touched.Set(); slow = 32; Invalidate(); }
+    // turn signal: a click on its lit side switches it off again
+    void Blink(MouseEventArgs e) { if (closing) return; var r = Whole(); var b = Switches[Turn]; int side = (e.X - r.X) / (r.Height / 480) < b.x + (b.w + b.label) / 2f ? -1 : 1; signal = signal == side ? 0 : side; touched.Set(); Invalidate(); }
     void PaintSwitches(Graphics g) {
         var r = Whole(); var saved = g.Save(); g.TranslateTransform(r.X, r.Y); g.ScaleTransform(r.Height / 480, r.Height / 480); g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
         using var back = new SolidBrush(Color.FromArgb(44, 46, 52)); using var well = new SolidBrush(Color.FromArgb(26, 27, 31)); using var ink = new SolidBrush(Color.FromArgb(214, 218, 224)); using var dim = new SolidBrush(Color.FromArgb(128, 132, 140)); using var edge = new Pen(Color.FromArgb(96, 100, 110));
@@ -78,13 +82,18 @@ sealed class Screen800 : Form {
                 float c = box.X + box.Width / 2, run = box.Width / 2 - 10, knob = c + run * steer / FullLock, y = box.Y + box.Height / 2; g.DrawLine(edge, c - run, y, c + run, y); g.DrawLine(edge, c, box.Y + 6, c, box.Bottom - 6);
                 using var grip = new SolidBrush(steering || hover == i ? Color.White : Color.FromArgb(190, 194, 202)); g.FillEllipse(grip, knob - 8, y - 8, 16, 16); g.DrawRectangle(hover == i ? Pens.White : edge, box.X, box.Y, box.Width, box.Height); continue;
             }
+            if (i == Turn) {
+                using var on = new SolidBrush(Color.FromArgb(38, 132, 66)); if (signal != 0) g.FillRectangle(on, box.X + (signal < 0 ? 0 : half), box.Y, half, box.Height);
+                g.DrawString(a, font, signal < 0 ? Brushes.White : dim, new RectangleF(box.X, box.Y, half, box.Height), mid); g.DrawString(b, font, signal > 0 ? Brushes.White : dim, new RectangleF(box.X + half, box.Y, half, box.Height), mid);
+                g.DrawLine(edge, box.X + half, box.Y, box.X + half, box.Bottom); g.DrawRectangle(hover == i ? Pens.White : edge, box.X, box.Y, box.Width, box.Height); continue;
+            }
             using var lit = new SolidBrush(i == 0 ? first ? Color.FromArgb(38, 132, 66) : Color.FromArgb(150, 52, 48) : first ? Color.FromArgb(48, 88, 150) : Color.FromArgb(186, 110, 24));
             g.FillRectangle(lit, box.X + (first ? 0 : half), box.Y, half, box.Height); g.DrawString(a, font, first ? Brushes.White : dim, new RectangleF(box.X, box.Y, half, box.Height), mid); g.DrawString(b, font, first ? dim : Brushes.White, new RectangleF(box.X + half, box.Y, half, box.Height), mid);
             g.DrawRectangle(hover == i ? Pens.White : edge, box.X, box.Y, box.Width, box.Height);
         }
         using var icons = new Font("Segoe MDL2 Assets", 17, FontStyle.Regular, GraphicsUnit.Pixel); using var small = new Font("Segoe UI", 10.5f, FontStyle.Bold, GraphicsUnit.Pixel); using var down = new SolidBrush(Color.FromArgb(30, 84, 150)); g.DrawString("STEERING\nWHEEL", font, dim, new RectangleF(0, WheelTop, Side, WheelHigh), mid);
         for (int i = 0; i < WheelKeys.Length; i++) {
-            var (name, icon, x, _) = WheelKeys[i]; int n = Buttons.Length + i; var box = new RectangleF(x, WheelTop, WheelWide, WheelHigh); g.FillRectangle(n == held ? down : well, box); g.DrawRectangle(n == over && live ? Pens.White : edge, box.X, box.Y, box.Width, box.Height);
+            var (name, icon, x, _) = WheelKeys[i]; int n = Buttons.Length + i; var box = new RectangleF(x, WheelTop, WideOf(WheelKeys[i].press), WheelHigh); g.FillRectangle(n == held ? down : well, box); g.DrawRectangle(n == over && live ? Pens.White : edge, box.X, box.Y, box.Width, box.Height);
             g.DrawString(icon, icons, ink, new RectangleF(box.X, box.Y + 4, box.Width, 24), mid); g.DrawString(name, small, ink, new RectangleF(box.X - 4, box.Y + 28, box.Width + 8, 18), mid);
         }
         g.Restore(saved);
@@ -98,14 +107,15 @@ sealed class Screen800 : Form {
         ("BACK", 308, 66, 0x5a, 0x5b), ("DISPLAY", 374, 42, 0x09, 0x0b), ("EJECT", 444, 36, 0x3a, 0x3b) };
     // On the steering wheel. Codes found on the unit's own self-check screen, where each one turns its icon green.
     // Volume, track and source also exist as 61, 62, 67, 68, 79 at another input of the second processor, with the same effect.
-    const int WheelTop = 480 + Row - 6, WheelHigh = Strip - Row - 2, WheelWide = 72;
+    const int WheelTop = 480 + Row - 6, WheelHigh = Strip - Row - 2, WheelWide = 66, Lane = 0xff;      // Lane: not a code of the unit's buttons, but the LaneWatch button at the end of the turn signal lever
     static readonly (string name, string icon, int x, byte press)[] WheelKeys = {
-        ("VOL -", "\uE738", Side, 0x82), ("VOL +", "\uE710", Side + 76, 0x81), ("PREVIOUS", "\uE892", Side + 152, 0x84), ("NEXT", "\uE893", Side + 228, 0x83), ("SOURCE", "\uE8D6", Side + 304, 0x85), ("MENU", "\uE700", Side + 380, 0x7c), ("DISPLAY", "\uE7C4", Side + 456, 0x77),
-        ("TALK", "\uE720", Side + 560, 0x91), ("PHONE", "\uE717", Side + 636, 0x93), ("HANG UP", "\uE778", Side + 712, 0x92) };
+        ("VOL -", "\uE738", Side, 0x82), ("VOL +", "\uE710", Side + 70, 0x81), ("PREVIOUS", "\uE892", Side + 140, 0x84), ("NEXT", "\uE893", Side + 210, 0x83), ("SOURCE", "\uE8D6", Side + 280, 0x85), ("MENU", "\uE700", Side + 350, 0x7c), ("DISPLAY", "\uE7C4", Side + 420, 0x77),
+        ("TALK", "\uE720", Side + 502, 0x91), ("PHONE", "\uE717", Side + 572, 0x93), ("HANG UP", "\uE778", Side + 642, 0x92), ("LANEWATCH", "\uE722", Side + 716, Lane) };
+    static int WideOf(byte press) => press == Lane ? 74 : WheelWide;
     int held = -1, over = -1;      // numbers in Buttons, and after them in WheelKeys
-    int ButtonAt(MouseEventArgs e) { var r = Whole(); float s = r.Height / 480, x = (e.X - r.X) / s, y = (e.Y - r.Y) / s; if (y >= WheelTop && y < WheelTop + WheelHigh) { int k = Array.FindIndex(WheelKeys, b => x >= b.x && x < b.x + WheelWide); return k < 0 ? -1 : Buttons.Length + k; } return x < 0 || x >= Side ? -1 : Array.FindIndex(Buttons, b => y >= b.y && y < b.y + b.h); }
-    void Press(int i) { held = i; touches.Enqueue((i < Buttons.Length ? Buttons[i].press : WheelKeys[i - Buttons.Length].press, 0, Key)); touched.Set(); Invalidate(); }
-    void Release() { if (held < 0) return; touches.Enqueue((held < Buttons.Length ? Buttons[held].release : (byte)0, 0, Key)); touched.Set(); held = -1; Invalidate(); }
+    int ButtonAt(MouseEventArgs e) { var r = Whole(); float s = r.Height / 480, x = (e.X - r.X) / s, y = (e.Y - r.Y) / s; if (y >= WheelTop && y < WheelTop + WheelHigh) { int k = Array.FindIndex(WheelKeys, b => x >= b.x && x < b.x + WideOf(b.press)); return k < 0 ? -1 : Buttons.Length + k; } return x < 0 || x >= Side ? -1 : Array.FindIndex(Buttons, b => y >= b.y && y < b.y + b.h); }
+    void Press(int i) { held = i; if (i >= Buttons.Length && WheelKeys[i - Buttons.Length].press == Lane) { jobs.Enqueue(k => Device.Second.LaneWatchButton(k)); touched.Set(); Invalidate(); return; } touches.Enqueue((i < Buttons.Length ? Buttons[i].press : WheelKeys[i - Buttons.Length].press, 0, Key)); touched.Set(); Invalidate(); }
+    void Release() { if (held < 0) return; if (held >= Buttons.Length && WheelKeys[held - Buttons.Length].press == Lane) { held = -1; Invalidate(); return; } touches.Enqueue((held < Buttons.Length ? Buttons[held].release : (byte)0, 0, Key)); touched.Set(); held = -1; Invalidate(); }
     void PaintButtons(Graphics g) {
         var r = Whole(); var saved = g.Save(); g.TranslateTransform(r.X, r.Y); g.ScaleTransform(r.Height / 480, r.Height / 480); g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
         using var back = new SolidBrush(Color.FromArgb(12, 12, 14)); using var edge = new Pen(Color.FromArgb(62, 62, 68)); using var hot = new SolidBrush(Color.FromArgb(34, 34, 40)); using var down = new SolidBrush(Color.FromArgb(30, 84, 150));
@@ -127,7 +137,8 @@ sealed class Screen800 : Form {
 
     // ---- debug serial port ----
     readonly Serial port; SerialWindow terminal;      // one port for all rounds, like a terminal that stays connected
-    void ShowSerial() { if (terminal == null || terminal.IsDisposed) { terminal = new SerialWindow(port); terminal.Show(); } else terminal.Activate(); }
+    void ShowSerial() { if (terminal == null || terminal.IsDisposed) { terminal = new SerialWindow(port, ServiceCode); terminal.Show(); } else terminal.Activate(); }
+    void ServiceCode(byte code) { if (!live || closing) return; jobs.Enqueue(k => Device.Second.ServiceCode(k, code)); touched.Set(); }      // ignored while the unit starts or is off
 
     // ---- USB stick ----
     readonly ConcurrentQueue<Action<Kernel>> jobs = new(); volatile string stick; volatile bool stickWrite; readonly System.Collections.Generic.List<string> recent = new();      // jobs: work for the emulator thread
@@ -170,7 +181,7 @@ sealed class Screen800 : Form {
     Sys.End Run() {
         Kernel k = null; Sys power = null;
         try {
-            k = new Kernel(fw, shots, port) { PcClock = true }; if (factory) k.Opts.Add("factory"); power = Device.Power;
+            k = new Kernel(fw, shots, port) { PcClock = true }; if (factory) k.Opts.Add("factory"); if (WindowProgram.Wifi) k.Opts.Add("wifi"); power = Device.Power;
             var set = Apps.Split(',').ToHashSet(StringComparer.OrdinalIgnoreCase); k.NoStart = n => !set.Contains(n);
             var wall = Stopwatch.StartNew(); double offset = 0, next = 0, keyOff = 0; bool down = false, hurry = false; lifted = false;      // offset: virtual minus real time
             using var speaker = new Speaker(); speaker.Gain = w => ((WaveOut)w).Dev is 1 or 2 ? Device.Second.Loudness : 0.5f;      // the volume keys act on music; voices keep a fixed level
@@ -182,7 +193,7 @@ sealed class Screen800 : Form {
             k.OnEnd = (exe, code) => { if (power.Ignition && exe.Equals("HMIManager.exe", StringComparison.OrdinalIgnoreCase)) failed = "its screen program crashed, see trace.log in " + shots; }; double flushed = 0;
             k.Pump = () => {
                 if (k.Now - flushed > 1000) { flushed = k.Now; k.LogW.Flush(); port.Flush(); }      // so that trace.log can be followed while the unit runs
-                if (power.Ignition != ignition) { power.SetIgnition(k, ignition); keyOff = k.Now; } if (Device.Second.Reverse != reverse) Device.Second.SetReverse(k, reverse); Device.Second.Steer(k, steer);
+                if (power.Ignition != ignition) { power.SetIgnition(k, ignition); keyOff = k.Now; } if (Device.Second.Reverse != reverse) Device.Second.SetReverse(k, reverse); if (Device.Second.Signal != signal) Device.Second.SetSignal(k, signal); Device.Second.Steer(k, steer);
                 if (!power.Ignition && k.Now - keyOff > Patience || closing && Environment.TickCount64 > closeBy) { k.Log("== the unit did not switch itself off"); k.Quit = true; return; }
                 shownNow = k.Now; if (closing) { hurry = true; return; } if (!live) { if (k.Now < fastUntil) return; offset = k.Now - wall.Elapsed.TotalMilliseconds; touches.Clear(); live = true; }
                 while (jobs.TryDequeue(out var job)) job(k); if (k.Now < next) return;
@@ -253,7 +264,7 @@ sealed class Screen800 : Form {
         if (dark) { using var big = new Font("Segoe UI", Math.Max(8, r.Height / 24), FontStyle.Regular, GraphicsUnit.Pixel); TextRenderer.DrawText(g, "Ignition off", big, Rectangle.Round(r), Color.FromArgb(90, 94, 102), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter); }
     }
     (int x, int y) Point800(MouseEventArgs e) { var r = Area(); return (Math.Clamp((int)((e.X - r.X) * 800 / r.Width), 0, 799), Math.Clamp((int)((e.Y - r.Y) * 480 / r.Height), 0, 479)); }
-    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button != MouseButtons.Left) return; if (SwitchAt(e) is int c && c >= 0) { if (c == Wheel) { steering = true; Steer(e); } else Flip(c); return; } if (!live) return; if (ButtonAt(e) is int b && b >= 0) { Press(b); return; } if (!Area().Contains(e.X, e.Y)) return; var (x, y) = Point800(e); at = y * 800 + x; touches.Enqueue((x, y, 1)); touched.Set(); }
+    protected override void OnMouseDown(MouseEventArgs e) { if (e.Button != MouseButtons.Left) return; if (SwitchAt(e) is int c && c >= 0) { if (c == Wheel) { steering = true; Steer(e); } else if (c == Turn) Blink(e); else Flip(c); return; } if (!live) return; if (ButtonAt(e) is int b && b >= 0) { Press(b); return; } if (!Area().Contains(e.X, e.Y)) return; var (x, y) = Point800(e); at = y * 800 + x; touches.Enqueue((x, y, 1)); touched.Set(); }
     protected override void OnMouseMove(MouseEventArgs e) { if (steering) { if ((e.Button & MouseButtons.Left) != 0) { Steer(e); return; } steering = false; Invalidate(); } int o = at < 0 && held < 0 ? ButtonAt(e) : -1, h = at < 0 && held < 0 ? SwitchAt(e) : -1; if (o != over || h != hover) { over = o; hover = h; Invalidate(); } if (at < 0) return; var (x, y) = Point800(e); at = y * 800 + x; }
     protected override void OnMouseLeave(EventArgs e) { if (over >= 0 || hover >= 0) { over = hover = -1; Invalidate(); } }
     protected override void OnMouseUp(MouseEventArgs e) { if (e.Button == MouseButtons.Right) Menu(e.Location); if (e.Button != MouseButtons.Left) return; if (steering) { steering = false; Invalidate(); return; } Release(); if (at < 0) return; var (x, y) = Point800(e); at = -1; touches.Enqueue((x, y, 3)); touched.Set(); }
